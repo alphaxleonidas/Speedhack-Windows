@@ -1,0 +1,5 @@
+*.dll
+*.exe
+*.dll.log
+*.ini
+build/
