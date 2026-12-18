@@ -24,11 +24,13 @@ If you are unsure (which is understandable), you can view the source code and co
 for which will be given below.
 
 ## Screenshots
+<img width="563" height="622" alt="Screenshot 2026-12-18 151117" src="https://github.com/user-attachments/assets/162fba0d-7dfe-424c-9337-31f4f0886a5d" />
 
 
 ## How to Run?
+- Download the compiled binary from the releases section or build from source
 - Open the game
-- Open `speedhack64gui.exe`
+- Open `speedhack64gui.exe`. Make sure `speedhack64.dll` is in the same folder as `speedhack64gui.exe`.
 - Select the game from the process list. Click `Attach`
 - Enter any speed you like. Then click `Apply`
 - You will see the game speed increase.
@@ -40,11 +42,11 @@ Some sandboxes offer to run the game as a non-previleged (non-admin) user.
 This limits what a process can do. This is the behaviour seen in [Itch.io Windows App](https://itch.io/docs/itch/using/sandbox/windows.html). 
 In order to fix that you have two options:
 
-**Option 1**
+`Option 1`
 
 Place the binaries in a folder accessible to the sandbox.
 
-**Option 2**
+`Option 2`
 
 Run the file (**speedhack64gui.exe**) as `Administrator`.
 
@@ -53,8 +55,11 @@ This would allow the binary to make the relevant changes for the speedhack to wo
 
 ## Build from Source
 
-- Clone repo.
 - Install `Msys MinGW64`
+- Clone repo.
+```
+git clone https://github.com/alphaxleonidas/Speedhack-Windows.git
+```
 - `cd` into project directory
 - Run `./build-windows.sh`
 - It should build the desired binaries.
