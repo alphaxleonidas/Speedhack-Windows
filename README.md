@@ -63,3 +63,6 @@ git clone https://github.com/alphaxleonidas/Speedhack-Windows.git
 - `cd` into project directory
 - Run `./build-windows.sh`
 - It should build the desired binaries.
+
+## Known Issues
+In case of certain sandboxed games, this speedhack may not work. It will be debugged completely in the near future.
