@@ -2,4 +2,6 @@
 *.exe
 *.dll.log
 *.ini
+*.zip
+*.rar
 build/
