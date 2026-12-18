@@ -28,7 +28,7 @@ for which will be given below.
 
 
 ## How to Run?
-- Download the compiled binary from the releases section or build from source
+- Download the compiled binary from the [releases section](https://github.com/alphaxleonidas/Speedhack-Windows/releases/latest) or build from [source](https://github.com/alphaxleonidas/Speedhack-Windows#build-from-source)
 - Open the game
 - Open `speedhack64gui.exe`. Make sure `speedhack64.dll` is in the same folder as `speedhack64gui.exe`.
 - Select the game from the process list. Click `Attach`
