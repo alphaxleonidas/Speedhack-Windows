@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <commctrl.h>
 #include <tlhelp32.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -64,6 +65,7 @@
 #define IDC_ST_NOTIFY 172
 #define IDC_LOG 180
 #define IDC_CLEAR 181
+#define IDC_ELEVATE 190
 #define IDC_TAB0 300
 #define IDC_THEME0 310
 
@@ -166,7 +168,7 @@ static int frame_count;
 static HWND hwnd_main;
 static HWND h_tabs[PAGE_COUNT];
 static HWND h_themes[THEME_COUNT];
-static HWND h_log, h_clear;
+static HWND h_log, h_clear, h_elevate, h_tip;
 static HWND h_filter, h_list, h_refresh, h_attach, h_detach, h_on, h_speed, h_apply, h_status;
 static HWND h_presets[PRESET_COUNT];
 static HWND h_ah_enable, h_ah_patterns, h_ah_fullpath, h_ah_icase, h_ah_delay, h_ah_apply;
@@ -222,6 +224,10 @@ static int cfg_ah_delay = 3;
 static wchar_t cfg_alt_user[128];
 static wchar_t cfg_alt_pass[128];
 static BOOL g_debug_priv;
+static BOOL g_elevated;
+static BOOL elevate_offered;
+static HANDLE g_mutex;
+static HICON g_shield;
 static wchar_t cfg_patterns[PATTERN_TEXT];
 static HotKey hk[HK_COUNT] = { { VK_OEM_7, 0 }, { VK_OEM_4, 0 }, { VK_OEM_6, 0 }, { VK_OEM_5, 0 }, { VK_OEM_1, 0 } };
 static HotKey hk_edit[HK_COUNT];
@@ -936,6 +942,33 @@ static BOOL selected_process(DWORD *pid, wchar_t *name)
     return TRUE;
 }
 
+static BOOL is_elevated(void)
+{
+    HANDLE tok;
+    TOKEN_ELEVATION e;
+    DWORD n = 0;
+    BOOL r = FALSE;
+
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
+        if (GetTokenInformation(tok, TokenElevation, &e, sizeof e, &n)) r = e.TokenIsElevated != 0;
+        CloseHandle(tok);
+    }
+    return r;
+}
+
+static void sync_elevate_button(void)
+{
+    if (h_elevate) ShowWindow(h_elevate, current_page == PAGE_MAIN ? SW_SHOW : SW_HIDE);
+}
+
+static void offer_elevation(void)
+{
+    if (g_elevated || elevate_offered) return;
+    elevate_offered = TRUE;
+    ui_log(L"hooking failed. If the target runs as another user or is protected, use \"Run as administrator\" "
+           L"on the Processes tab.");
+}
+
 static BOOL attach_pid(DWORD pid, const wchar_t *name, const wchar_t *tag)
 {
     HANDLE proc;
@@ -961,8 +994,9 @@ static BOOL attach_pid(DWORD pid, const wchar_t *name, const wchar_t *tag)
         DWORD err = GetLastError();
         ui_log(L"%ls: OpenProcess failed for %ls (pid %lu), error %lu. %ls", tag, name, pid, err,
                cfg_alt_user[0] ? L"Check alt_user / alt_pass in the ini file."
-               : g_debug_priv  ? L"Fill in alt_user / alt_pass in the ini file."
-                               : L"Run as administrator, or fill in alt_user / alt_pass in the ini file.");
+               : g_elevated    ? L"Fill in alt_user / alt_pass in the ini file."
+                               : L"Use Run as administrator, or fill in alt_user / alt_pass in the ini file.");
+        offer_elevation();
         return FALSE;
     }
     if (via_login) ui_log(L"%ls: opened %ls (pid %lu) as %ls", tag, name, pid, cfg_alt_user);
@@ -988,12 +1022,14 @@ static BOOL attach_pid(DWORD pid, const wchar_t *name, const wchar_t *tag)
                     ui_log(L"%ls: fallback also failed%ls. No file permissions were changed; the target "
                            L"account cannot read this DLL from any location we tried.", tag,
                            adj_fail ? L" (target LoadLibraryW still returned NULL)" : L" (could not copy the DLL next to the target exe)");
+                    offer_elevation();
                     CloseHandle(proc);
                     return FALSE;
                 }
             } else {
                 ui_log(L"%ls: injection failed (error %lu). Security software may be blocking it.", tag,
                        GetLastError());
+                offer_elevation();
                 CloseHandle(proc);
                 return FALSE;
             }
@@ -1615,11 +1651,33 @@ static void draw_button(const DRAWITEMSTRUCT *d, const wchar_t *text)
     }
     if (capturing || (focus && !selected)) border = pal.accent;
     if (disabled) fg = pal.disabled;
+    if (id == IDC_ELEVATE && g_elevated) {
+        fill = pal.btn;
+        fg = pal.disabled;
+        border = pal.border;
+    }
 
     fill_rect(dc, &rc, fill);
     frame_rect(dc, &rc, border);
     SetTextColor(dc, fg);
     InflateRect(&rc, -S(4), 0);
+    if (id == IDC_ELEVATE && g_shield) {
+        int isz = GetSystemMetrics(SM_CXSMICON);
+        int gap = S(6);
+        RECT tr = rc;
+        int x;
+        DrawTextW(dc, text, -1, &tr, DT_CALCRECT | DT_SINGLELINE);
+        x = rc.left + ((rc.right - rc.left) - (isz + gap + (tr.right - tr.left))) / 2;
+        if (x < rc.left) x = rc.left;
+        if (g_elevated)
+            DrawStateW(dc, NULL, NULL, (LPARAM)g_shield, 0, x, rc.top + ((rc.bottom - rc.top) - isz) / 2, isz, isz,
+                       DST_ICON | DSS_DISABLED);
+        else
+            DrawIconEx(dc, x, rc.top + ((rc.bottom - rc.top) - isz) / 2, g_shield, isz, isz, 0, NULL, DI_NORMAL);
+        rc.left = x + isz + gap;
+        DrawTextW(dc, text, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        return;
+    }
     DrawTextW(dc, text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
@@ -1762,7 +1820,8 @@ static void layout_main(int uw)
         x += 64;
     }
     y += 48;
-    put(h_status, 12, y, uw - 24, 56);
+    put(h_status, 12, y, uw - 24 - 208, 56);
+    put(h_elevate, uw - 12 - 200, y, 200, 30);
 }
 
 static void layout_auto(int uw)
@@ -1838,6 +1897,7 @@ static void show_page(int page)
         for (i = 0; i < page_n[p]; i++) ShowWindow(page_ctrls[p][i], p == page ? SW_SHOW : SW_HIDE);
         InvalidateRect(h_tabs[p], NULL, FALSE);
     }
+    sync_elevate_button();
     InvalidateRect(hwnd_main, NULL, TRUE);
 }
 
@@ -1941,6 +2001,25 @@ static void create_controls(void)
 
     h_log = make(-1, L"EDIT", L"", WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, IDC_LOG);
     h_clear = make_button(-1, L"Clear log", IDC_CLEAR, WS_VISIBLE);
+    h_elevate = make_button(-1, L"Run as administrator", IDC_ELEVATE, 0);
+    {
+        SHSTOCKICONINFO sii;
+        memset(&sii, 0, sizeof sii);
+        sii.cbSize = sizeof sii;
+        if (SUCCEEDED(SHGetStockIconInfo(77, SHGSI_ICON | SHGSI_SMALLICON, &sii))) g_shield = sii.hIcon;
+    }
+    h_tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, CW_USEDEFAULT,
+                            CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hwnd_main, NULL, g_inst, NULL);
+    if (h_tip) {
+        TOOLINFOW ti;
+        memset(&ti, 0, sizeof ti);
+        ti.cbSize = sizeof ti;
+        ti.uFlags = TTF_SUBCLASS | TTF_IDISHWND;
+        ti.hwnd = hwnd_main;
+        ti.uId = (UINT_PTR)h_elevate;
+        ti.lpszText = g_elevated ? L"Already running as administrator" : L"Restart this app as administrator (UAC prompt)";
+        SendMessageW(h_tip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+    }
     SendMessageW(h_log, EM_SETLIMITTEXT, 4000000, 0);
     SendMessageW(h_ah_patterns, EM_SETLIMITTEXT, PATTERN_TEXT - 16, 0);
 }
@@ -1994,6 +2073,41 @@ static void quit_app(void)
 {
     quitting = TRUE;
     DestroyWindow(hwnd_main);
+}
+
+static void do_elevate(void)
+{
+    wchar_t exe[1024];
+    SHELLEXECUTEINFOW sei;
+    DWORD n = GetModuleFileNameW(NULL, exe, 1024);
+    DWORD err;
+
+    if (g_elevated) return;
+    if (!n || n >= 1024) {
+        ui_log(L"cannot determine the program path");
+        return;
+    }
+    save_config();
+    if (g_mutex) {
+        CloseHandle(g_mutex);
+        g_mutex = NULL;
+    }
+    memset(&sei, 0, sizeof sei);
+    sei.cbSize = sizeof sei;
+    sei.fMask = SEE_MASK_NOASYNC;
+    sei.hwnd = hwnd_main;
+    sei.lpVerb = L"runas";
+    sei.lpFile = exe;
+    sei.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&sei)) {
+        ui_log(L"restarting as administrator");
+        quit_app();
+        return;
+    }
+    err = GetLastError();
+    g_mutex = CreateMutexW(NULL, FALSE, MUTEX_NAME);
+    if (err == ERROR_CANCELLED) ui_log(L"administrator prompt was cancelled");
+    else ui_log(L"could not restart as administrator (error %lu)", err);
 }
 
 static BOOL is_muted_label(HWND h)
@@ -2122,6 +2236,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             apply_theme();
             ui_log(L"theme: %ls", theme_names[theme_choice]);
         } else if (id == IDC_REFRESH) refresh_procs();
+        else if (id == IDC_ELEVATE) do_elevate();
         else if (id == IDC_ATTACH) do_attach();
         else if (id == IDC_DETACH) detach_all();
         else if (id == IDC_ON) {
@@ -2172,6 +2287,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         free_patterns();
         save_config();
         tray_remove();
+        if (g_shield) DestroyIcon(g_shield);
         PostQuitMessage(0);
         return 0;
     }
@@ -2204,8 +2320,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         }
         return 0;
     }
+    g_mutex = mutex;
 
     set_dpi_awareness();
+    {
+        INITCOMMONCONTROLSEX icc;
+        icc.dwSize = sizeof icc;
+        icc.dwICC = ICC_WIN95_CLASSES;
+        InitCommonControlsEx(&icc);
+    }
 
     if (!il_dll_path(g_dll_path, 1024)) {
         MessageBoxW(NULL, L"Cannot determine the program path.", L"Speedhack", MB_ICONERROR);
@@ -2246,6 +2369,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     outer.bottom = MulDiv(800, init_dpi, 96);
     AdjustWindowRectEx(&outer, WS_OVERLAPPEDWINDOW, FALSE, 0);
 
+    g_elevated = is_elevated();
     _snwprintf(title, 79, L"Speedhack (%ls)", ARCH_LABEL);
     title[79] = 0;
     hwnd = CreateWindowExW(0, wc.lpszClassName, title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
