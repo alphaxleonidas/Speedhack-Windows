@@ -34,6 +34,7 @@ for which will be given below.
 - Select the game from the process list. Click `Attach`
 - Enter any speed you like. Then click `Apply`
 - You will see the game speed increase.
+Note: Turn off `V-Sync` in the game settings, if needed.
 
 ## How to run if the game is being run by a different user?
 Why would someone need this?
@@ -65,4 +66,4 @@ git clone https://github.com/alphaxleonidas/Speedhack-Windows.git
 - It should build the desired binaries.
 
 ## Known Issues
-In case of certain sandboxed games, this speedhack may not work. It will be debugged completely in the near future.
+Nil.

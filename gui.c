@@ -66,6 +66,13 @@
 #define IDC_LOG 180
 #define IDC_CLEAR 181
 #define IDC_ELEVATE 190
+<<<<<<< HEAD
+#define IDC_CLR_FILTER 191
+#define IDC_CLR_SPEED 192
+#define IDC_JUMP 193
+#define IDC_HK_JUMP 194
+=======
+>>>>>>> 43da07bd1ac6f66817ae3fc75871ba866296903a
 #define IDC_TAB0 300
 #define IDC_THEME0 310
 
@@ -171,6 +178,7 @@ static HWND h_themes[THEME_COUNT];
 static HWND h_log, h_clear, h_elevate, h_tip;
 static HWND h_filter, h_list, h_refresh, h_attach, h_detach, h_on, h_speed, h_apply, h_status;
 static HWND h_presets[PRESET_COUNT];
+static HWND h_clr_filter, h_clr_speed, h_jump, h_hk_jump;
 static HWND h_ah_enable, h_ah_patterns, h_ah_fullpath, h_ah_icase, h_ah_delay, h_ah_apply;
 static HWND h_hk_enable, h_hk_fg, h_hk_step_down, h_hk_step_up, h_hk_default, h_hk_preset, h_hk_apply;
 static HWND h_hk_ctrl[HK_COUNT];
@@ -215,6 +223,7 @@ static BOOL reset_active;
 static BOOL speed_on = TRUE;
 static BOOL cfg_hk_enabled = TRUE;
 static BOOL cfg_hk_fg_only = TRUE;
+static BOOL cfg_jump_preset;
 static BOOL cfg_close_tray = TRUE;
 static BOOL cfg_notify = TRUE;
 static BOOL cfg_ah_enabled = FALSE;
@@ -455,7 +464,7 @@ static BOOL is_check_id(int id)
 {
     return id == IDC_ON || id == IDC_AH_ENABLE || id == IDC_AH_FULLPATH || id == IDC_AH_ICASE ||
            id == IDC_HK_ENABLE || id == IDC_HK_FG || id == IDC_ST_AUTOSTART || id == IDC_ST_TRAYCLOSE ||
-           id == IDC_ST_NOTIFY;
+           id == IDC_ST_NOTIFY || id == IDC_HK_JUMP;
 }
 
 static BOOL is_checked(HWND h)
@@ -593,6 +602,7 @@ static void load_config(void)
     if (theme_choice < 0 || theme_choice >= THEME_COUNT) theme_choice = THEME_SYSTEM;
     cfg_hk_enabled = ini_int(L"hotkeys_enabled", 1) != 0;
     cfg_hk_fg_only = ini_int(L"hotkeys_foreground_only", 1) != 0;
+    cfg_jump_preset = ini_int(L"jump_to_preset", 0) != 0;
     cfg_close_tray = ini_int(L"close_to_tray", 1) != 0;
     cfg_notify = ini_int(L"tray_notifications", 1) != 0;
     cfg_ah_enabled = ini_int(L"autohook_enabled", 0) != 0;
@@ -645,6 +655,7 @@ static void save_config(void)
     ini_put_int(L"theme", theme_choice);
     ini_put_int(L"hotkeys_enabled", cfg_hk_enabled);
     ini_put_int(L"hotkeys_foreground_only", cfg_hk_fg_only);
+    ini_put_int(L"jump_to_preset", cfg_jump_preset);
     ini_put_int(L"close_to_tray", cfg_close_tray);
     ini_put_int(L"tray_notifications", cfg_notify);
     ini_put_int(L"autohook_enabled", cfg_ah_enabled);
@@ -1086,6 +1097,40 @@ static void do_attach(void)
         return;
     }
     attach_pid(pid, name, L"manual");
+}
+
+static void update_jump_label(void)
+{
+    wchar_t b[48];
+
+    _snwprintf(b, 47, L"Jump to %gx", clamp_speed(cfg_jump_preset ? speed_preset : speed_default));
+    b[47] = 0;
+    SetWindowTextW(h_jump, b);
+    InvalidateRect(h_jump, NULL, TRUE);
+}
+
+static BOOL delete_previous_word(HWND h)
+{
+    wchar_t cls[8];
+    wchar_t *text;
+    DWORD start = 0;
+    DWORD end = 0;
+
+    if (!GetClassNameW(h, cls, 8) || lstrcmpiW(cls, L"Edit")) return FALSE;
+    if (GetWindowLongW(h, GWL_STYLE) & ES_READONLY) return TRUE;
+    SendMessageW(h, EM_GETSEL, (WPARAM)&start, (LPARAM)&end);
+    if (start == end) {
+        int len = GetWindowTextLengthW(h);
+        text = (wchar_t *)calloc((size_t)len + 1, sizeof *text);
+        if (!text) return TRUE;
+        GetWindowTextW(h, text, len + 1);
+        while (start > 0 && iswspace(text[start - 1])) start--;
+        while (start > 0 && !iswspace(text[start - 1])) start--;
+        free(text);
+        SendMessageW(h, EM_SETSEL, start, end);
+    }
+    SendMessageW(h, EM_REPLACESEL, TRUE, (LPARAM)L"");
+    return TRUE;
 }
 
 static void do_apply_main(void)
@@ -1534,6 +1579,8 @@ static void apply_hotkey_settings(void)
     speed_preset = preset;
     cfg_hk_enabled = is_checked(h_hk_enable);
     cfg_hk_fg_only = is_checked(h_hk_fg);
+    cfg_jump_preset = is_checked(h_hk_jump);
+    update_jump_label();
     reset_active = FALSE;
     hotkeys_sync();
     save_config();
@@ -1802,7 +1849,8 @@ static void layout_main(int uw)
     int y = 14;
 
     put(h_lbl_filter, 12, y + 5, 56, 22);
-    put_edit(h_filter, 72, y, uw - 72 - 12 - 104, 30);
+    put_edit(h_filter, 72, y, uw - 72 - 12 - 104 - 36, 30);
+    put(h_clr_filter, uw - 12 - 96 - 8 - 30, y, 30, 30);
     put(h_refresh, uw - 12 - 96, y, 96, 30);
     y += 44;
     put_framed(h_list, 12, y, uw - 24, 176, 3, 3);
@@ -1812,12 +1860,14 @@ static void layout_main(int uw)
     put(h_on, 330, y + 4, 220, 26);
     y += 48;
     put(h_lbl_speed, 12, y + 6, 60, 22);
-    put_edit(h_speed, 76, y, 84, 30);
-    put(h_apply, 168, y, 84, 30);
-    x = 268;
+    put_edit(h_speed, 76, y, 70, 30);
+    put(h_clr_speed, 150, y, 28, 30);
+    put(h_apply, 184, y, 64, 30);
+    put(h_jump, 254, y, 96, 30);
+    x = 362;
     for (i = 0; i < PRESET_COUNT; i++) {
-        put(h_presets[i], x, y, 58, 30);
-        x += 64;
+        put(h_presets[i], x, y, 44, 30);
+        x += 48;
     }
     y += 48;
     put(h_status, 12, y, uw - 24 - 208, 56);
@@ -1867,6 +1917,7 @@ static void layout_hotkeys(int uw)
     }
     (void)row0;
     put(h_hk_apply, 12, y + 4, 160, 32);
+    put(h_hk_jump, 188, y + 7, uw - 200, 26);
     put(h_lbl_hk_hint, 12, y + 46, uw - 24, 44);
 }
 
@@ -1946,6 +1997,7 @@ static void create_controls(void)
 
     h_lbl_filter = make(PAGE_MAIN, L"STATIC", L"Filter:", SS_LEFT, 0);
     h_filter = make(PAGE_MAIN, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, IDC_FILTER);
+    h_clr_filter = make_button(PAGE_MAIN, L"X", IDC_CLR_FILTER, 0);
     h_refresh = make_button(PAGE_MAIN, L"Refresh", IDC_REFRESH, 0);
     h_list = make(PAGE_MAIN, L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_SORT | LBS_NOINTEGRALHEIGHT,
                   IDC_LIST);
@@ -1954,6 +2006,8 @@ static void create_controls(void)
     h_on = make_button(PAGE_MAIN, L"Speedhack on", IDC_ON, 0);
     h_lbl_speed = make(PAGE_MAIN, L"STATIC", L"Speed:", SS_LEFT, 0);
     h_speed = make(PAGE_MAIN, L"EDIT", L"1", WS_TABSTOP | ES_AUTOHSCROLL, IDC_SPEED);
+    h_clr_speed = make_button(PAGE_MAIN, L"X", IDC_CLR_SPEED, 0);
+    h_jump = make_button(PAGE_MAIN, L"Jump", IDC_JUMP, 0);
     h_apply = make_button(PAGE_MAIN, L"Apply", IDC_APPLY, 0);
     for (i = 0; i < PRESET_COUNT; i++) h_presets[i] = make_button(PAGE_MAIN, preset_label[i], IDC_PRESET0 + i, 0);
     h_status = make(PAGE_MAIN, L"STATIC", L"", SS_LEFT, IDC_STATUS);
@@ -1986,6 +2040,7 @@ static void create_controls(void)
     h_lbl_hk_preset = make(PAGE_HOTKEYS, L"STATIC", L"Preset:", SS_LEFT, 0);
     h_hk_preset = make(PAGE_HOTKEYS, L"EDIT", L"5", WS_TABSTOP | ES_AUTOHSCROLL, IDC_HK_PRESET);
     h_hk_apply = make_button(PAGE_HOTKEYS, L"Apply hotkeys", IDC_HK_APPLY, 0);
+    h_hk_jump = make_button(PAGE_HOTKEYS, L"Jump button uses Preset (unchecked: Default)", IDC_HK_JUMP, 0);
     h_lbl_hk_hint = make(PAGE_HOTKEYS, L"STATIC",
                          L"Click a key box, then press the key (with Ctrl, Alt or Shift if you like). Backspace or "
                          L"Delete clears it, Esc cancels. Press the reset key twice to jump back to your previous speed.",
@@ -2045,6 +2100,8 @@ static void load_controls_from_config(void)
     set_double_text(h_hk_step_up, speed_step_up);
     set_double_text(h_hk_default, speed_default);
     set_double_text(h_hk_preset, speed_preset);
+    set_checked(h_hk_jump, cfg_jump_preset);
+    update_jump_label();
     set_checked(h_st_autostart, autostart_enabled());
     set_checked(h_st_trayclose, cfg_close_tray);
     set_checked(h_st_notify, cfg_notify);
@@ -2244,11 +2301,18 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             apply_effective();
             ui_log(L"speedhack %ls", speed_on ? L"ON" : L"OFF");
         } else if (id == IDC_APPLY) do_apply_main();
+        else if (id == IDC_CLR_FILTER) {
+            SetWindowTextW(h_filter, L"");
+            SetFocus(h_filter);
+        } else if (id == IDC_CLR_SPEED) {
+            SetWindowTextW(h_speed, L"1");
+            do_apply_main();
+        } else if (id == IDC_JUMP) do_hotkey_action(cfg_jump_preset ? HK_PRESET : HK_RESET);
         else if (id >= IDC_PRESET0 && id < IDC_PRESET0 + PRESET_COUNT) {
             SetWindowTextW(h_speed, preset_text[id - IDC_PRESET0]);
             do_apply_main();
         } else if (id == IDC_AH_APPLY || id == IDC_AH_ENABLE) apply_autohook_settings();
-        else if (id == IDC_HK_APPLY || id == IDC_HK_ENABLE || id == IDC_HK_FG) apply_hotkey_settings();
+        else if (id == IDC_HK_APPLY || id == IDC_HK_ENABLE || id == IDC_HK_FG || id == IDC_HK_JUMP) apply_hotkey_settings();
         else if (id == IDC_ST_AUTOSTART) {
             BOOL on = is_checked(h_st_autostart);
             if (autostart_set(on)) ui_log(L"start with Windows %ls", on ? L"enabled" : L"disabled");
@@ -2388,6 +2452,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
             do_apply_main();
             continue;
         }
+        if (msg.message == WM_CHAR && msg.wParam == 127 && delete_previous_word(msg.hwnd)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
