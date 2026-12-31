@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <commctrl.h>
+#include <xinput.h>
 #include <tlhelp32.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -52,9 +53,27 @@
 #define IDC_AH_ICASE 133
 #define IDC_AH_DELAY 134
 #define IDC_AH_APPLY 135
+#define IDC_AH_SHIP 136
+#define IDC_AH_AC 137
+#define AC_BEGIN L"# anticheat list"
+#define AC_END L"# end anticheat list"
+#define SHIPPING_RX L"-Win64-Shipping\\.exe$"
+#define AUTO_REFRESH_MS 2000
 #define IDC_HK_ENABLE 140
 #define IDC_HK_FG 141
-#define IDC_HK_CTRL0 150
+#define IDC_HK_CTRL0 240
+#define IDC_P075 195
+#define IDC_ST_075 196
+#define IDC_ST_PAD2 197
+#define IDC_ST_MSCROLL 198
+#define IDT_SCROLL 4
+#define IDC_SCROLL_SPEED 199
+#define IDT_PAD 3
+#define PAD_MS 30
+#define PAD_LT 0x10000u
+#define PAD_RT 0x20000u
+#define HK_CELLS (HK_COUNT * 4)
+#define PAD_CELLS (HK_COUNT * 2)
 #define IDC_HK_STEP_DOWN 160
 #define IDC_HK_DEFAULT 161
 #define IDC_HK_PRESET 162
@@ -66,13 +85,10 @@
 #define IDC_LOG 180
 #define IDC_CLEAR 181
 #define IDC_ELEVATE 190
-<<<<<<< HEAD
 #define IDC_CLR_FILTER 191
 #define IDC_CLR_SPEED 192
 #define IDC_JUMP 193
 #define IDC_HK_JUMP 194
-=======
->>>>>>> 43da07bd1ac6f66817ae3fc75871ba866296903a
 #define IDC_TAB0 300
 #define IDC_THEME0 310
 
@@ -97,12 +113,12 @@
 #define LOG_TRIM_AT 600000
 #define PATTERN_TEXT 8192
 #define PRESET_COUNT 5
-#define PAGE_MAX 40
+#define PAGE_MAX 48
 #define MIN_SPEED 0.1
 #define THEME_COUNT 3
 
 enum { PAGE_MAIN, PAGE_AUTO, PAGE_HOTKEYS, PAGE_SETTINGS, PAGE_COUNT };
-enum { HK_TOGGLE, HK_DOWN, HK_UP, HK_RESET, HK_PRESET, HK_COUNT };
+enum { HK_TOGGLE, HK_DOWN, HK_UP, HK_PRESET, HK_COUNT };
 enum { THEME_SYSTEM, THEME_LIGHT, THEME_DARK };
 
 typedef struct {
@@ -152,7 +168,7 @@ static const wchar_t *preset_label[PRESET_COUNT] = { L"0.5x", L"1x", L"2x", L"5x
 static const wchar_t *tab_names[PAGE_COUNT] = { L"Processes", L"Auto-hook", L"Hotkeys", L"Settings" };
 static const wchar_t *theme_names[THEME_COUNT] = { L"System", L"Light", L"Dark" };
 static const wchar_t *hk_labels[HK_COUNT] = { L"Turn speedhack on / off", L"Decrease speed", L"Increase speed",
-                                              L"Reset to default / restore", L"Jump to preset speed" };
+                                              L"Jump to preset speed / Restore" };
 static const wchar_t *blocked_names[] = {
     L"csrss.exe", L"lsass.exe", L"winlogon.exe", L"services.exe", L"smss.exe", L"wininit.exe",
     L"svchost.exe", L"dwm.exe", L"explorer.exe", L"conhost.exe", L"fontdrvhost.exe", L"sihost.exe",
@@ -168,6 +184,9 @@ static int target_count;
 static DWORD seen[SEEN_MAX];
 static int seen_count;
 static void *rx_list[MAX_PATTERNS];
+static void *rx_skip[MAX_PATTERNS];
+static int skip_count;
+static BOOL anticheat_on;
 static int rx_count;
 static Frame frames[MAX_FRAMES];
 static int frame_count;
@@ -178,16 +197,18 @@ static HWND h_themes[THEME_COUNT];
 static HWND h_log, h_clear, h_elevate, h_tip;
 static HWND h_filter, h_list, h_refresh, h_attach, h_detach, h_on, h_speed, h_apply, h_status;
 static HWND h_presets[PRESET_COUNT];
-static HWND h_clr_filter, h_clr_speed, h_jump, h_hk_jump;
+static HWND h_clr_filter, h_clr_speed, h_jump;
 static HWND h_ah_enable, h_ah_patterns, h_ah_fullpath, h_ah_icase, h_ah_delay, h_ah_apply;
-static HWND h_hk_enable, h_hk_fg, h_hk_step_down, h_hk_step_up, h_hk_default, h_hk_preset, h_hk_apply;
-static HWND h_hk_ctrl[HK_COUNT];
+static HWND h_hk_enable, h_hk_fg, h_hk_step_down, h_hk_step_up, h_hk_preset, h_hk_apply;
+static HWND h_hk_ctrl[HK_CELLS];
+static HWND h_ah_ship, h_ah_ac;
+static HWND h_p075, h_st_075, h_st_pad2, h_st_mscroll, h_lbl_scroll, h_scroll_speed, h_lbl_col[5];
 static HWND h_st_autostart, h_st_trayclose, h_st_notify;
 static HWND page_ctrls[PAGE_COUNT][PAGE_MAX];
 static int page_n[PAGE_COUNT];
 static HWND h_labels_hk[HK_COUNT];
-static HWND h_lbl_filter, h_lbl_speed, h_lbl_ah_help, h_lbl_ah_delay, h_lbl_hk_step_down, h_lbl_hk_step_up;
-static HWND h_lbl_hk_default, h_lbl_hk_preset, h_lbl_hk_hint, h_lbl_st_info, h_lbl_theme;
+static HWND h_lbl_filter, h_lbl_speed, h_lbl_ah_help, h_lbl_ah_delay;
+static HWND h_lbl_hk_hint, h_lbl_st_info, h_lbl_theme;
 
 static HFONT ui_font;
 static HFONT log_font;
@@ -223,7 +244,6 @@ static BOOL reset_active;
 static BOOL speed_on = TRUE;
 static BOOL cfg_hk_enabled = TRUE;
 static BOOL cfg_hk_fg_only = TRUE;
-static BOOL cfg_jump_preset;
 static BOOL cfg_close_tray = TRUE;
 static BOOL cfg_notify = TRUE;
 static BOOL cfg_ah_enabled = FALSE;
@@ -238,11 +258,29 @@ static BOOL elevate_offered;
 static HANDLE g_mutex;
 static HICON g_shield;
 static wchar_t cfg_patterns[PATTERN_TEXT];
-static HotKey hk[HK_COUNT] = { { VK_OEM_7, 0 }, { VK_OEM_4, 0 }, { VK_OEM_6, 0 }, { VK_OEM_5, 0 }, { VK_OEM_1, 0 } };
+static HotKey hk[HK_COUNT] = { { VK_OEM_7, 0 }, { VK_OEM_4, 0 }, { VK_OEM_6, 0 }, { VK_OEM_5, 0 } };
+static const int hk_ini[HK_COUNT] = { 0, 1, 2, 5 };
+static const int hk_ini_extra[HK_COUNT] = { 0, 1, 2, 4 };
 static HotKey hk_edit[HK_COUNT];
 static int g_capture = -1;
+static HotKey hk2[HK_COUNT];
+static HotKey hk2_edit[HK_COUNT];
+static DWORD pad_bind[PAD_CELLS];
+static DWORD pad_edit[PAD_CELLS];
+static DWORD pad_prev;
+static DWORD pad_captured;
+static BOOL cfg_075;
+static BOOL cfg_pad2;
+static BOOL cfg_mscroll;
+static HWND scroll_target;
+static POINT scroll_last;
+static int scroll_rest_x;
+static int scroll_rest_y;
+static int cfg_scroll_speed = 100;
+typedef DWORD (WINAPI *XInputGetStateFn)(DWORD, XINPUT_STATE *);
+static XInputGetStateFn pad_get_state;
 
-static volatile ULONG hk_code[HK_COUNT];
+static volatile ULONG hk_code[HK_COUNT * 2];
 static volatile LONG hk_active;
 static volatile LONG hk_fg_flag;
 static volatile DWORD hooked_pids[MAX_TARGETS];
@@ -464,7 +502,7 @@ static BOOL is_check_id(int id)
 {
     return id == IDC_ON || id == IDC_AH_ENABLE || id == IDC_AH_FULLPATH || id == IDC_AH_ICASE ||
            id == IDC_HK_ENABLE || id == IDC_HK_FG || id == IDC_ST_AUTOSTART || id == IDC_ST_TRAYCLOSE ||
-           id == IDC_ST_NOTIFY || id == IDC_HK_JUMP;
+           id == IDC_ST_NOTIFY || id == IDC_HK_JUMP || id == IDC_ST_075 || id == IDC_ST_PAD2 || id == IDC_ST_MSCROLL || id == IDC_AH_SHIP || id == IDC_AH_AC;
 }
 
 static BOOL is_checked(HWND h)
@@ -602,7 +640,6 @@ static void load_config(void)
     if (theme_choice < 0 || theme_choice >= THEME_COUNT) theme_choice = THEME_SYSTEM;
     cfg_hk_enabled = ini_int(L"hotkeys_enabled", 1) != 0;
     cfg_hk_fg_only = ini_int(L"hotkeys_foreground_only", 1) != 0;
-    cfg_jump_preset = ini_int(L"jump_to_preset", 0) != 0;
     cfg_close_tray = ini_int(L"close_to_tray", 1) != 0;
     cfg_notify = ini_int(L"tray_notifications", 1) != 0;
     cfg_ah_enabled = ini_int(L"autohook_enabled", 0) != 0;
@@ -617,13 +654,36 @@ static void load_config(void)
     for (i = 0; i < HK_COUNT; i++) {
         int def = (int)(hk[i].vk | (hk[i].mods << 8));
         int v;
-        _snwprintf(key, 31, L"hotkey%d", i);
+        _snwprintf(key, 31, L"hotkey%d", hk_ini[i]);
         key[31] = 0;
         v = ini_int(key, def);
         hk[i].vk = (UINT)(v & 0xFF);
         hk[i].mods = (UINT)((v >> 8) & 7);
     }
     memcpy(hk_edit, hk, sizeof hk_edit);
+    for (i = 0; i < HK_COUNT; i++) {
+        int v;
+        _snwprintf(key, 31, L"hotkey_alt%d", hk_ini_extra[i]);
+        key[31] = 0;
+        v = ini_int(key, 0);
+        hk2[i].vk = (UINT)(v & 0xFF);
+        hk2[i].mods = (UINT)((v >> 8) & 7);
+        _snwprintf(key, 31, L"pad%d", hk_ini_extra[i]);
+        key[31] = 0;
+        pad_bind[i] = (DWORD)ini_int(key, 0);
+    }
+    memcpy(hk2_edit, hk2, sizeof hk2_edit);
+    for (i = 0; i < HK_COUNT; i++) {
+        _snwprintf(key, 31, L"pad2_%d", i);
+        key[31] = 0;
+        pad_bind[HK_COUNT + i] = (DWORD)ini_int(key, 0);
+    }
+    memcpy(pad_edit, pad_bind, sizeof pad_edit);
+    cfg_075 = ini_int(L"enable_075", 1) != 0;
+    cfg_pad2 = ini_int(L"enable_pad2", 0) != 0;
+    cfg_mscroll = ini_int(L"middle_scroll", 0) != 0;
+    cfg_scroll_speed = ini_int(L"scroll_speed", 100);
+    if (cfg_scroll_speed < 10 || cfg_scroll_speed > 500) cfg_scroll_speed = 100;
 
     cfg_patterns[0] = 0;
     count = ini_int(L"pattern_count", 0);
@@ -655,17 +715,29 @@ static void save_config(void)
     ini_put_int(L"theme", theme_choice);
     ini_put_int(L"hotkeys_enabled", cfg_hk_enabled);
     ini_put_int(L"hotkeys_foreground_only", cfg_hk_fg_only);
-    ini_put_int(L"jump_to_preset", cfg_jump_preset);
     ini_put_int(L"close_to_tray", cfg_close_tray);
     ini_put_int(L"tray_notifications", cfg_notify);
     ini_put_int(L"autohook_enabled", cfg_ah_enabled);
     ini_put_int(L"autohook_fullpath", cfg_ah_fullpath);
+    ini_put_int(L"enable_075", cfg_075);
+    ini_put_int(L"enable_pad2", cfg_pad2);
+    ini_put_int(L"middle_scroll", cfg_mscroll);
+    ini_put_int(L"scroll_speed", cfg_scroll_speed);
     ini_put_int(L"autohook_ignore_case", cfg_ah_icase);
     ini_put_int(L"autohook_delay", cfg_ah_delay);
     for (i = 0; i < HK_COUNT; i++) {
-        _snwprintf(key, 31, L"hotkey%d", i);
+        _snwprintf(key, 31, L"hotkey%d", hk_ini[i]);
         key[31] = 0;
         ini_put_int(key, (int)(hk[i].vk | (hk[i].mods << 8)));
+        _snwprintf(key, 31, L"hotkey_alt%d", hk_ini_extra[i]);
+        key[31] = 0;
+        ini_put_int(key, (int)(hk2[i].vk | (hk2[i].mods << 8)));
+        _snwprintf(key, 31, L"pad%d", hk_ini_extra[i]);
+        key[31] = 0;
+        ini_put_int(key, (int)pad_bind[i]);
+        _snwprintf(key, 31, L"pad2_%d", i);
+        key[31] = 0;
+        ini_put_int(key, (int)pad_bind[HK_COUNT + i]);
     }
 
     while (*p && n < MAX_PATTERNS) {
@@ -818,7 +890,10 @@ static void publish_targets(void)
 static void publish_hotkeys(void)
 {
     int i;
-    for (i = 0; i < HK_COUNT; i++) hk_code[i] = hk[i].vk ? (hk[i].vk | (hk[i].mods << 8)) : 0;
+    for (i = 0; i < HK_COUNT; i++) {
+        hk_code[i] = hk[i].vk ? (hk[i].vk | (hk[i].mods << 8)) : 0;
+        hk_code[HK_COUNT + i] = hk2[i].vk ? (hk2[i].vk | (hk2[i].mods << 8)) : 0;
+    }
     hk_fg_flag = cfg_hk_fg_only;
     hk_active = cfg_hk_enabled;
 }
@@ -1103,7 +1178,7 @@ static void update_jump_label(void)
 {
     wchar_t b[48];
 
-    _snwprintf(b, 47, L"Jump to %gx", clamp_speed(cfg_jump_preset ? speed_preset : speed_default));
+    _snwprintf(b, 47, L"Jump to %gx", clamp_speed(speed_preset));
     b[47] = 0;
     SetWindowTextW(h_jump, b);
     InvalidateRect(h_jump, NULL, TRUE);
@@ -1167,24 +1242,17 @@ static void do_hotkey_action(int action)
         speed_value = clamp_speed(speed_value + speed_step_up);
         speed_on = TRUE;
         break;
-    case HK_RESET:
-        speed_on = TRUE;
-        if (reset_active) {
+    case HK_PRESET:
+        if (reset_active && speed_on && speed_value == clamp_speed(speed_preset)) {
             speed_value = clamp_speed(prev_speed);
             reset_active = FALSE;
             note = L" (previous speed restored)";
-        } else if (speed_value != clamp_speed(speed_default)) {
-            prev_speed = speed_value;
+        } else if (!speed_on || speed_value != clamp_speed(speed_preset)) {
+            prev_speed = speed_on ? speed_value : 1.0;
             reset_active = TRUE;
-            speed_value = clamp_speed(speed_default);
-            note = L" (default, press again to go back)";
-        } else {
-            note = L" (already at default)";
+            speed_value = clamp_speed(speed_preset);
+            note = L" (preset, press again to go back)";
         }
-        break;
-    case HK_PRESET:
-        reset_active = FALSE;
-        speed_value = clamp_speed(speed_preset);
         speed_on = TRUE;
         break;
     default:
@@ -1203,9 +1271,9 @@ static int hotkey_action(DWORD vk)
     if (GetAsyncKeyState(VK_SHIFT) & 0x8000) mods |= 1;
     if (GetAsyncKeyState(VK_CONTROL) & 0x8000) mods |= 2;
     if (GetAsyncKeyState(VK_MENU) & 0x8000) mods |= 4;
-    for (i = 0; i < HK_COUNT; i++) {
+    for (i = 0; i < HK_COUNT * 2; i++) {
         ULONG c = hk_code[i];
-        if (c && (c & 0xFF) == vk && ((c >> 8) & 7) == mods) return i;
+        if (c && (c & 0xFF) == vk && ((c >> 8) & 7) == mods) return i % HK_COUNT;
     }
     return -1;
 }
@@ -1302,6 +1370,9 @@ static void free_patterns(void)
 {
     int i;
     for (i = 0; i < rx_count; i++) rx_free(rx_list[i]);
+    for (i = 0; i < skip_count; i++) rx_free(rx_skip[i]);
+    skip_count = 0;
+    anticheat_on = FALSE;
     rx_count = 0;
 }
 
@@ -1329,7 +1400,15 @@ static void compile_patterns(void)
         {
             wchar_t *s = line;
             while (*s == L' ' || *s == L'\t') s++;
+            if (!wcscmp(s, AC_BEGIN)) anticheat_on = TRUE;
             if (!*s || *s == L'#') continue;
+            if (*s == L'!') {
+                r = rx_compile(s + 1, 1, err, 128);
+                if (!r) ui_log(L"ignore pattern on line %d is invalid: %ls", lineno, err);
+                else if (skip_count < MAX_PATTERNS) rx_skip[skip_count++] = r;
+                else rx_free(r);
+                continue;
+            }
             r = rx_compile(s, cfg_ah_icase, err, 128);
             if (!r) {
                 ui_log(L"pattern on line %d is invalid: %ls", lineno, err);
@@ -1343,6 +1422,9 @@ static void compile_patterns(void)
 static BOOL matches_any(const wchar_t *text)
 {
     int i;
+    for (i = 0; i < skip_count; i++) {
+        if (rx_search(rx_skip[i], text)) return FALSE;
+    }
     for (i = 0; i < rx_count; i++) {
         if (rx_search(rx_list[i], text)) return TRUE;
     }
@@ -1353,6 +1435,32 @@ static BOOL query_path(HANDLE h, wchar_t *out, DWORD cap)
 {
     DWORD n = cap;
     return QueryFullProcessImageNameW(h, 0, out, &n) ? TRUE : FALSE;
+}
+
+static BOOL has_anticheat_folder(const wchar_t *path)
+{
+    static const wchar_t *folders[] = { L"EasyAntiCheat", L"EasyAntiCheat_EOS", L"BattlEye" };
+    wchar_t dir[MAX_PATH];
+    wchar_t probe[MAX_PATH + 32];
+    wchar_t *slash;
+    int up;
+    int i;
+
+    wcsncpy(dir, path, MAX_PATH - 1);
+    dir[MAX_PATH - 1] = 0;
+    for (up = 0; up < 4; up++) {
+        slash = wcsrchr(dir, L'\\');
+        if (!slash) return FALSE;
+        *slash = 0;
+        for (i = 0; i < 3; i++) {
+            DWORD a;
+            _snwprintf(probe, MAX_PATH + 31, L"%ls\\%ls", dir, folders[i]);
+            probe[MAX_PATH + 31] = 0;
+            a = GetFileAttributesW(probe);
+            if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 static BOOL is_protected(const wchar_t *name, const wchar_t *path)
@@ -1435,6 +1543,10 @@ static void autohook_scan(void)
 
             if (is_protected(pe.szExeFile, have_path ? path : NULL)) {
                 ui_log(L"auto: skipping %ls (pid %lu), protected or system process", pe.szExeFile, pid);
+                continue;
+            }
+            if (anticheat_on && have_path && has_anticheat_folder(path)) {
+                ui_log(L"auto: skipping %ls (pid %lu), anti-cheat folder found", pe.szExeFile, pid);
                 continue;
             }
             if (find_target(pid) >= 0) continue;
@@ -1540,46 +1652,194 @@ static BOOL capture_key(UINT vk)
         return TRUE;
     }
     if (vk == VK_BACK || vk == VK_DELETE) {
-        hk_edit[g_capture].vk = 0;
-        hk_edit[g_capture].mods = 0;
+        if (g_capture >= HK_COUNT * 2) pad_edit[g_capture - HK_COUNT * 2] = 0;
+        else {
+            HotKey *k = g_capture < HK_COUNT ? &hk_edit[g_capture] : &hk2_edit[g_capture - HK_COUNT];
+            k->vk = 0;
+            k->mods = 0;
+        }
         end_capture();
         return TRUE;
     }
     if (GetKeyState(VK_SHIFT) & 0x8000) mods |= 1;
     if (GetKeyState(VK_CONTROL) & 0x8000) mods |= 2;
     if (GetKeyState(VK_MENU) & 0x8000) mods |= 4;
-    hk_edit[g_capture].vk = vk;
-    hk_edit[g_capture].mods = mods;
+    if (g_capture >= HK_COUNT * 2) return TRUE;
+    {
+        int i;
+        for (i = 0; i < HK_COUNT * 2; i++) {
+            const HotKey *other = i < HK_COUNT ? &hk_edit[i] : &hk2_edit[i - HK_COUNT];
+            if (i != g_capture && other->vk == vk && other->mods == mods) {
+                ui_log(L"that key is already used by \"%ls\", not assigned", hk_labels[i % HK_COUNT]);
+                end_capture();
+                return TRUE;
+            }
+        }
+    }
+    {
+        HotKey *k = g_capture < HK_COUNT ? &hk_edit[g_capture] : &hk2_edit[g_capture - HK_COUNT];
+        k->vk = vk;
+        k->mods = mods;
+    }
     end_capture();
     return TRUE;
 }
 
+static void pad_text(DWORD mask, wchar_t *out, size_t cap)
+{
+    static const struct { DWORD bit; const wchar_t *name; } names[] = {
+        { XINPUT_GAMEPAD_BACK, L"Back" }, { XINPUT_GAMEPAD_START, L"Start" }, { XINPUT_GAMEPAD_LEFT_SHOULDER, L"LB" },
+        { XINPUT_GAMEPAD_RIGHT_SHOULDER, L"RB" }, { PAD_LT, L"LT" }, { PAD_RT, L"RT" },
+        { XINPUT_GAMEPAD_LEFT_THUMB, L"L3" }, { XINPUT_GAMEPAD_RIGHT_THUMB, L"R3" }, { XINPUT_GAMEPAD_DPAD_UP, L"Up" },
+        { XINPUT_GAMEPAD_DPAD_DOWN, L"Down" }, { XINPUT_GAMEPAD_DPAD_LEFT, L"Left" },
+        { XINPUT_GAMEPAD_DPAD_RIGHT, L"Right" }, { XINPUT_GAMEPAD_A, L"A" }, { XINPUT_GAMEPAD_B, L"B" },
+        { XINPUT_GAMEPAD_X, L"X" }, { XINPUT_GAMEPAD_Y, L"Y" }
+    };
+    size_t i;
+
+    out[0] = 0;
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        if (!(mask & names[i].bit) || wcslen(out) + 12 >= cap) continue;
+        if (out[0]) wcscat(out, L" + ");
+        wcscat(out, names[i].name);
+    }
+    if (!out[0]) wcsncpy(out, L"None", cap - 1);
+}
+
+static DWORD pad_read(void)
+{
+    static DWORD retry[4];
+    XINPUT_STATE st;
+    DWORD mask = 0;
+    DWORD i;
+
+    for (i = 0; i < 4; i++) {
+        if ((LONG)(GetTickCount() - retry[i]) < 0) continue;
+        if (pad_get_state(i, &st) != ERROR_SUCCESS) {
+            retry[i] = GetTickCount() + 2000;
+            continue;
+        }
+        mask |= st.Gamepad.wButtons;
+        if (st.Gamepad.bLeftTrigger > 100) mask |= PAD_LT;
+        if (st.Gamepad.bRightTrigger > 100) mask |= PAD_RT;
+    }
+    return mask;
+}
+
+static void pad_poll(void)
+{
+    DWORD mask = pad_read();
+    int best = -1;
+    int best_bits = 0;
+    int i;
+
+    if (g_capture >= HK_COUNT * 2) {
+        if (mask) pad_captured |= mask;
+        else if (pad_captured) {
+            int row = g_capture - HK_COUNT * 2;
+            for (i = 0; i < PAD_CELLS; i++) {
+                if (i >= HK_COUNT && !cfg_pad2 && pad_edit[i] == pad_captured) pad_edit[i] = pad_bind[i] = 0;
+                if (i != row && pad_edit[i] == pad_captured) break;
+            }
+            if (i < PAD_CELLS) ui_log(L"that controller input is already used by \"%ls\", not assigned", hk_labels[i % HK_COUNT]);
+            else pad_edit[row] = pad_captured;
+            end_capture();
+        }
+        pad_prev = mask;
+        return;
+    }
+    if (mask & ~pad_prev) {
+        static int reports;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+        if (pid != GetCurrentProcessId() && reports < 40) {
+            wchar_t seen[160];
+            pad_text(mask, seen, 160);
+            ui_log(L"controller: %ls (%ls)", seen,
+                   hotkeys_allowed() ? L"seen" : L"ignored: hotkeys are off or a hooked game is not in front");
+            reports++;
+        }
+    }
+    if (hotkeys_allowed()) {
+        for (i = 0; i < (cfg_pad2 ? PAD_CELLS : HK_COUNT); i++) {
+            DWORD b = pad_bind[i];
+            DWORD t = b;
+            int bits = 0;
+            if (!b || (mask & b) != b || (pad_prev & b) == b) continue;
+            for (; t; t &= t - 1) bits++;
+            if (bits > best_bits) {
+                best = i;
+                best_bits = bits;
+            }
+        }
+        if (best >= 0) do_hotkey_action(best % HK_COUNT);
+    }
+    pad_prev = mask;
+}
+
+static void pad_init(void)
+{
+    static const wchar_t *dlls[] = { L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll" };
+    HMODULE m = NULL;
+    int i;
+
+    for (i = 0; i < 3 && !m; i++) m = LoadLibraryW(dlls[i]);
+    if (m) pad_get_state = (XInputGetStateFn)(void *)GetProcAddress(m, "XInputGetState");
+    if (pad_get_state) SetTimer(hwnd_main, IDT_PAD, PAD_MS, NULL);
+    else ui_log(L"XInput is not available, controller hotkeys are disabled");
+}
+
+static void sync_075_button(void)
+{
+    if (h_p075) ShowWindow(h_p075, cfg_075 && current_page == PAGE_MAIN ? SW_SHOW : SW_HIDE);
+}
+
+static void sync_pad2_column(void)
+{
+    int show = cfg_pad2 && current_page == PAGE_HOTKEYS ? SW_SHOW : SW_HIDE;
+    int i;
+
+    if (!h_lbl_col[3]) return;
+    ShowWindow(h_lbl_col[3], show);
+    for (i = 0; i < HK_COUNT; i++) ShowWindow(h_hk_ctrl[HK_COUNT * 3 + i], show);
+}
+
 static void apply_hotkey_settings(void)
 {
-    double sd, su, def, preset;
+    double sd, su, preset;
     int i, j;
 
-    for (i = 0; i < HK_COUNT; i++) {
-        for (j = i + 1; j < HK_COUNT; j++) {
-            if (hk_edit[i].vk && hk_edit[i].vk == hk_edit[j].vk && hk_edit[i].mods == hk_edit[j].mods) {
-                ui_log(L"the same hotkey is assigned twice (%ls and %ls), not applied", hk_labels[i], hk_labels[j]);
+    for (i = 0; i < HK_COUNT * 2; i++) {
+        const HotKey *x = i < HK_COUNT ? &hk_edit[i] : &hk2_edit[i - HK_COUNT];
+        for (j = i + 1; j < HK_COUNT * 2; j++) {
+            const HotKey *y = j < HK_COUNT ? &hk_edit[j] : &hk2_edit[j - HK_COUNT];
+            if (x->vk && x->vk == y->vk && x->mods == y->mods) {
+                ui_log(L"the same hotkey is assigned twice, not applied");
                 return;
             }
         }
     }
-    if (!read_double(h_hk_step_down, &sd) || !read_double(h_hk_step_up, &su) || !read_double(h_hk_default, &def) ||
+    for (i = 0; i < PAD_CELLS; i++) {
+        for (j = i + 1; j < PAD_CELLS; j++) {
+            if (pad_edit[i] && pad_edit[i] == pad_edit[j]) {
+                ui_log(L"the same controller combination is assigned twice, not applied");
+                return;
+            }
+        }
+    }
+    if (!read_double(h_hk_step_down, &sd) || !read_double(h_hk_step_up, &su) ||
         !read_double(h_hk_preset, &preset)) {
-        ui_log(L"steps, default and preset must be numbers >0 and <=%.0f", IL_MAX_SPEED);
+        ui_log(L"steps and preset must be numbers >0 and <=%.0f", IL_MAX_SPEED);
         return;
     }
     memcpy(hk, hk_edit, sizeof hk);
+    memcpy(hk2, hk2_edit, sizeof hk2);
+    memcpy(pad_bind, pad_edit, sizeof pad_bind);
     speed_step_down = sd;
     speed_step_up = su;
-    speed_default = def;
     speed_preset = preset;
     cfg_hk_enabled = is_checked(h_hk_enable);
     cfg_hk_fg_only = is_checked(h_hk_fg);
-    cfg_jump_preset = is_checked(h_hk_jump);
     update_jump_label();
     reset_active = FALSE;
     hotkeys_sync();
@@ -1607,7 +1867,7 @@ static void tray_menu(void)
     _snwprintf(label, 79, L"Speedhack on (%gx)", speed_value);
     label[79] = 0;
     AppendMenuW(m, MF_STRING | (speed_on ? MF_CHECKED : 0), M_TOGGLE, label);
-    AppendMenuW(m, MF_STRING, M_RESET, L"Reset to default / restore");
+    AppendMenuW(m, MF_STRING, M_RESET, L"Jump to preset speed / Restore");
     AppendMenuW(m, MF_STRING | (cfg_ah_enabled ? MF_CHECKED : 0), M_AUTOHOOK, L"Auto-hook");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, M_EXIT, L"Exit");
@@ -1679,15 +1939,18 @@ static void draw_button(const DRAWITEMSTRUCT *d, const wchar_t *text)
     BOOL pressed = (d->itemState & ODS_SELECTED) != 0;
     BOOL disabled = (d->itemState & ODS_DISABLED) != 0;
     BOOL focus = (d->itemState & ODS_FOCUS) != 0;
-    BOOL capturing = id >= IDC_HK_CTRL0 && id < IDC_HK_CTRL0 + HK_COUNT && g_capture == id - IDC_HK_CTRL0;
+    BOOL capturing = id >= IDC_HK_CTRL0 && id < IDC_HK_CTRL0 + HK_CELLS && g_capture == id - IDC_HK_CTRL0;
     COLORREF fill = pressed ? pal.btn_down : pal.btn;
     COLORREF border = pal.border;
     COLORREF fg = pal.text;
     wchar_t shown[160];
 
-    if (id >= IDC_HK_CTRL0 && id < IDC_HK_CTRL0 + HK_COUNT) {
-        if (capturing) wcscpy(shown, L"Press a key...");
-        else key_text(&hk_edit[id - IDC_HK_CTRL0], shown, 160);
+    if (id >= IDC_HK_CTRL0 && id < IDC_HK_CTRL0 + HK_CELLS) {
+        int cell = id - IDC_HK_CTRL0;
+        if (capturing) wcscpy(shown, cell < HK_COUNT * 2 ? L"Press a key..." : L"Press buttons...");
+        else if (cell < HK_COUNT) key_text(&hk_edit[cell], shown, 160);
+        else if (cell < HK_COUNT * 2) key_text(&hk2_edit[cell - HK_COUNT], shown, 160);
+        else pad_text(pad_edit[cell - HK_COUNT * 2], shown, 160);
         text = shown;
         fill = pal.panel;
     }
@@ -1864,10 +2127,24 @@ static void layout_main(int uw)
     put(h_clr_speed, 150, y, 28, 30);
     put(h_apply, 184, y, 64, 30);
     put(h_jump, 254, y, 96, 30);
-    x = 362;
-    for (i = 0; i < PRESET_COUNT; i++) {
-        put(h_presets[i], x, y, 44, 30);
-        x += 48;
+    if (cfg_075) {
+        put(h_apply, 182, y, 56, 30);
+        put(h_jump, 242, y, 92, 30);
+        x = 340;
+        for (i = 0; i < PRESET_COUNT; i++) {
+            put(h_presets[i], x, y, 42, 30);
+            x += 44;
+            if (i == 0) {
+                put(h_p075, x, y, 42, 30);
+                x += 44;
+            }
+        }
+    } else {
+        x = 362;
+        for (i = 0; i < PRESET_COUNT; i++) {
+            put(h_presets[i], x, y, 44, 30);
+            x += 48;
+        }
     }
     y += 48;
     put(h_status, 12, y, uw - 24 - 208, 56);
@@ -1880,10 +2157,14 @@ static void layout_auto(int uw)
 
     put(h_ah_enable, 12, y, uw - 24, 26);
     y += 36;
+    put(h_ah_ship, 12, y, uw - 24, 26);
+    y += 32;
+    put(h_ah_ac, 12, y, uw - 24, 26);
+    y += 48;
     put(h_lbl_ah_help, 12, y, uw - 24, 40);
     y += 46;
-    put_framed(h_ah_patterns, 12, y, uw - 24, 150, 8, 6);
-    y += 162;
+    put_framed(h_ah_patterns, 12, y, uw - 24, 120, 8, 6);
+    y += 132;
     put(h_ah_fullpath, 12, y, uw - 24, 26);
     y += 32;
     put(h_ah_icase, 12, y, uw - 24, 26);
@@ -1897,27 +2178,24 @@ static void layout_hotkeys(int uw)
 {
     int y = 14;
     int i;
-    int row0;
-    HWND edits[HK_COUNT] = { NULL, h_hk_step_down, h_hk_step_up, h_hk_default, h_hk_preset };
-    HWND labels[HK_COUNT] = { NULL, h_lbl_hk_step_down, h_lbl_hk_step_up, h_lbl_hk_default, h_lbl_hk_preset };
+    int value_x = cfg_pad2 ? 554 : 453;
+    HWND edits[HK_COUNT] = { NULL, h_hk_step_down, h_hk_step_up, h_hk_preset };
 
     put(h_hk_enable, 12, y, uw - 24, 26);
     y += 32;
     put(h_hk_fg, 12, y, uw - 24, 26);
     y += 44;
-    row0 = y;
+    for (i = 0; i < 4; i++) put(h_lbl_col[i], 146 + i * 101, y, 98, 20);
+    put(h_lbl_col[4], value_x, y, 58, 20);
+    y += 22;
     for (i = 0; i < HK_COUNT; i++) {
-        put(h_labels_hk[i], 12, y + 5, 200, 22);
-        put(h_hk_ctrl[i], 216, y, 180, 30);
-        if (edits[i]) {
-            put(labels[i], 416, y + 5, 64, 22);
-            put_edit(edits[i], 484, y, 70, 30);
-        }
+        int c;
+        put(h_labels_hk[i], 12, y - 3, 130, 38);
+        for (c = 0; c < 4; c++) put(h_hk_ctrl[HK_COUNT * c + i], 146 + c * 101, y, 98, 30);
+        if (edits[i]) put_edit(edits[i], value_x, y, 58, 30);
         y += 44;
     }
-    (void)row0;
     put(h_hk_apply, 12, y + 4, 160, 32);
-    put(h_hk_jump, 188, y + 7, uw - 200, 26);
     put(h_lbl_hk_hint, 12, y + 46, uw - 24, 44);
 }
 
@@ -1931,6 +2209,14 @@ static void layout_settings(int uw)
     put(h_st_trayclose, 12, y, uw - 24, 26);
     y += 40;
     put(h_st_notify, 12, y, uw - 24, 26);
+    y += 40;
+    put(h_st_075, 12, y, uw - 24, 26);
+    y += 40;
+    put(h_st_pad2, 12, y, uw - 24, 26);
+    y += 40;
+    put(h_st_mscroll, 12, y, 250, 26);
+    put(h_lbl_scroll, 270, y + 4, 96, 20);
+    put(h_scroll_speed, 370, y - 1, uw - 382, 30);
     y += 52;
     put(h_lbl_theme, 12, y + 6, 70, 22);
     for (i = 0; i < THEME_COUNT; i++) put(h_themes[i], 90 + i * 100, y, 96, 32);
@@ -1949,6 +2235,8 @@ static void show_page(int page)
         InvalidateRect(h_tabs[p], NULL, FALSE);
     }
     sync_elevate_button();
+    sync_075_button();
+    sync_pad2_column();
     InvalidateRect(hwnd_main, NULL, TRUE);
 }
 
@@ -1985,7 +2273,7 @@ static void layout(int cw, int ch)
     nom.bottom = ch - S(52);
     put_framed_px(h_log, &nom, S(8), S(6));
     MoveWindow(h_clear, m, ch - S(40), S(110), S(30), TRUE);
-    InvalidateRect(hwnd_main, NULL, TRUE);
+    RedrawWindow(hwnd_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 static void create_controls(void)
@@ -2014,47 +2302,60 @@ static void create_controls(void)
 
     h_ah_enable = make_button(PAGE_AUTO, L"Enable auto-hook", IDC_AH_ENABLE, 0);
     h_lbl_ah_help = make(PAGE_AUTO, L"STATIC",
-                         L"One regular expression per line (ECMAScript syntax). Lines starting with # are ignored. "
-                         L"Example: ^ROTTR\\.exe$",
+                         L"Insert regex, one per line. Lines starting with # are ignored.",
                          SS_LEFT, 0);
-    h_ah_patterns = make(PAGE_AUTO, L"EDIT", L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL,
+    h_ah_patterns = make(PAGE_AUTO, L"EDIT", L"",
+                         WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
                          IDC_AH_PATTERNS);
     h_ah_fullpath = make_button(PAGE_AUTO, L"Match against the full path instead of the file name", IDC_AH_FULLPATH, 0);
     h_ah_icase = make_button(PAGE_AUTO, L"Ignore case", IDC_AH_ICASE, 0);
     h_lbl_ah_delay = make(PAGE_AUTO, L"STATIC", L"Wait after the process starts (seconds):", SS_LEFT, 0);
     h_ah_delay = make(PAGE_AUTO, L"EDIT", L"3", WS_TABSTOP | ES_AUTOHSCROLL | ES_NUMBER, IDC_AH_DELAY);
     h_ah_apply = make_button(PAGE_AUTO, L"Apply and test patterns", IDC_AH_APPLY, 0);
+    h_ah_ship = make_button(PAGE_AUTO, L"Add regex to autohook games", IDC_AH_SHIP, 0);
+    h_ah_ac = make_button(PAGE_AUTO, L"Disable Autohook for anticheat games", IDC_AH_AC, 0);
 
     h_hk_enable = make_button(PAGE_HOTKEYS, L"Enable hotkeys", IDC_HK_ENABLE, 0);
     h_hk_fg = make_button(PAGE_HOTKEYS, L"Only react while a hooked game is the foreground window", IDC_HK_FG, 0);
     for (i = 0; i < HK_COUNT; i++) {
         h_labels_hk[i] = make(PAGE_HOTKEYS, L"STATIC", hk_labels[i], SS_LEFT, 0);
         h_hk_ctrl[i] = make_button(PAGE_HOTKEYS, L"", IDC_HK_CTRL0 + i, BS_NOTIFY);
+        h_hk_ctrl[HK_COUNT + i] = make_button(PAGE_HOTKEYS, L"", IDC_HK_CTRL0 + HK_COUNT + i, BS_NOTIFY);
+        h_hk_ctrl[HK_COUNT * 2 + i] = make_button(PAGE_HOTKEYS, L"", IDC_HK_CTRL0 + HK_COUNT * 2 + i, BS_NOTIFY);
+        h_hk_ctrl[HK_COUNT * 3 + i] = make_button(PAGE_HOTKEYS, L"", IDC_HK_CTRL0 + HK_COUNT * 3 + i, BS_NOTIFY);
     }
-    h_lbl_hk_step_down = make(PAGE_HOTKEYS, L"STATIC", L"Step:", SS_LEFT, 0);
+    h_lbl_col[0] = make(PAGE_HOTKEYS, L"STATIC", L"Keyboard", SS_CENTER, 0);
+    h_lbl_col[1] = make(PAGE_HOTKEYS, L"STATIC", L"Keyboard 2", SS_CENTER, 0);
+    h_lbl_col[2] = make(PAGE_HOTKEYS, L"STATIC", L"Controller", SS_CENTER, 0);
+    h_lbl_col[3] = make(PAGE_HOTKEYS, L"STATIC", L"Controller 2", SS_CENTER, 0);
+    h_lbl_col[4] = make(PAGE_HOTKEYS, L"STATIC", L"Value", SS_CENTER, 0);
+    h_p075 = make_button(-1, L"0.75x", IDC_P075, 0);
     h_hk_step_down = make(PAGE_HOTKEYS, L"EDIT", L"0.5", WS_TABSTOP | ES_AUTOHSCROLL, IDC_HK_STEP_DOWN);
-    h_lbl_hk_step_up = make(PAGE_HOTKEYS, L"STATIC", L"Step:", SS_LEFT, 0);
     h_hk_step_up = make(PAGE_HOTKEYS, L"EDIT", L"0.5", WS_TABSTOP | ES_AUTOHSCROLL, IDC_HK_STEP_UP);
-    h_lbl_hk_default = make(PAGE_HOTKEYS, L"STATIC", L"Default:", SS_LEFT, 0);
-    h_hk_default = make(PAGE_HOTKEYS, L"EDIT", L"1", WS_TABSTOP | ES_AUTOHSCROLL, IDC_HK_DEFAULT);
-    h_lbl_hk_preset = make(PAGE_HOTKEYS, L"STATIC", L"Preset:", SS_LEFT, 0);
     h_hk_preset = make(PAGE_HOTKEYS, L"EDIT", L"5", WS_TABSTOP | ES_AUTOHSCROLL, IDC_HK_PRESET);
     h_hk_apply = make_button(PAGE_HOTKEYS, L"Apply hotkeys", IDC_HK_APPLY, 0);
-    h_hk_jump = make_button(PAGE_HOTKEYS, L"Jump button uses Preset (unchecked: Default)", IDC_HK_JUMP, 0);
     h_lbl_hk_hint = make(PAGE_HOTKEYS, L"STATIC",
                          L"Click a key box, then press the key (with Ctrl, Alt or Shift if you like). Backspace or "
-                         L"Delete clears it, Esc cancels. Press the reset key twice to jump back to your previous speed.",
+                         L"Delete clears it, Esc cancels. Press the preset key again to go back to your previous speed.",
                          SS_LEFT, 0);
 
     h_st_autostart = make_button(PAGE_SETTINGS, L"Start with Windows (minimized to the tray)", IDC_ST_AUTOSTART, 0);
     h_st_trayclose = make_button(PAGE_SETTINGS, L"Closing the window keeps the program running in the tray",
                                  IDC_ST_TRAYCLOSE, 0);
     h_st_notify = make_button(PAGE_SETTINGS, L"Show a tray notification when a game is auto-hooked", IDC_ST_NOTIFY, 0);
+    h_st_075 = make_button(PAGE_SETTINGS, L"Enable 0.75x speed button", IDC_ST_075, 0);
+    h_st_pad2 = make_button(PAGE_SETTINGS, L"Enable extra hotkeys for controller", IDC_ST_PAD2, 0);
+    h_st_mscroll = make_button(PAGE_SETTINGS, L"Scroll with middle mouse click", IDC_ST_MSCROLL, 0);
+    h_lbl_scroll = make(PAGE_SETTINGS, L"STATIC", L"", SS_LEFT, 0);
+    h_scroll_speed = make(PAGE_SETTINGS, TRACKBAR_CLASSW, L"", WS_TABSTOP | TBS_HORZ | TBS_NOTICKS, IDC_SCROLL_SPEED);
+    SendMessageW(h_scroll_speed, TBM_SETRANGE, TRUE, MAKELPARAM(10, 500));
+    SendMessageW(h_scroll_speed, TBM_SETPAGESIZE, 0, 10);
     h_lbl_theme = make(PAGE_SETTINGS, L"STATIC", L"Theme:", SS_LEFT, 0);
     for (i = 0; i < THEME_COUNT; i++) h_themes[i] = make_button(PAGE_SETTINGS, theme_names[i], IDC_THEME0 + i, 0);
     h_lbl_st_info = make(PAGE_SETTINGS, L"STATIC", L"", SS_LEFT, 0);
 
-    h_log = make(-1, L"EDIT", L"", WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, IDC_LOG);
+    h_log = make(-1, L"EDIT", L"", WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY |
+                 ES_AUTOVSCROLL | ES_AUTOHSCROLL, IDC_LOG);
     h_clear = make_button(-1, L"Clear log", IDC_CLEAR, WS_VISIBLE);
     h_elevate = make_button(-1, L"Run as administrator", IDC_ELEVATE, 0);
     {
@@ -2079,6 +2380,182 @@ static void create_controls(void)
     SendMessageW(h_ah_patterns, EM_SETLIMITTEXT, PATTERN_TEXT - 16, 0);
 }
 
+static wchar_t *find_ship_line(wchar_t *text)
+{
+    size_t n = wcslen(SHIPPING_RX);
+    wchar_t *p = text;
+
+    while ((p = wcsstr(p, SHIPPING_RX)) != NULL) {
+        if ((p == text || p[-1] == L'\n') && (!p[n] || p[n] == L'\r' || p[n] == L'\n')) return p;
+        p += n;
+    }
+    return NULL;
+}
+
+static void sync_ship_check(void)
+{
+    static wchar_t text[PATTERN_TEXT];
+
+    GetWindowTextW(h_ah_patterns, text, PATTERN_TEXT);
+    set_checked(h_ah_ship, find_ship_line(text) != NULL);
+    set_checked(h_ah_ac, wcsstr(text, AC_BEGIN) != NULL);
+}
+
+static void toggle_ship_regex(void)
+{
+    static wchar_t text[PATTERN_TEXT];
+    BOOL want = is_checked(h_ah_ship);
+    wchar_t *line;
+
+    GetWindowTextW(h_ah_patterns, text, PATTERN_TEXT);
+    line = find_ship_line(text);
+    if (want && !line) {
+        size_t len = wcslen(text);
+        if (len + wcslen(SHIPPING_RX) + 3 >= PATTERN_TEXT) return;
+        if (len && text[len - 1] != L'\n') wcscat(text, L"\r\n");
+        wcscat(text, SHIPPING_RX);
+    }
+    while (!want && line) {
+        wchar_t *end = line + wcslen(SHIPPING_RX);
+        while (*end == L'\r' || *end == L'\n') end++;
+        memmove(line, end, (wcslen(end) + 1) * sizeof *line);
+        line = find_ship_line(text);
+    }
+    SetWindowTextW(h_ah_patterns, text);
+}
+
+static void toggle_ac_list(void)
+{
+    static const wchar_t *block =
+        AC_BEGIN L"\r\n"
+        L"!(^|\\\\)(FortniteClient-Win64-Shipping.*|VALORANT-Win64-Shipping|r5apex|r5apex_dx12|TslGame|RustClient|"
+        L"EscapeFromTarkov|DeadByDaylight-Win64-Shipping|Marvel-Win64-Shipping|Discovery|"
+        L"DeltaForceClient-Win64-Shipping|FallGuys_client_game|DuneSandbox-Win64-Shipping|SquadGame|HuntGame|SCUM)"
+        L"\\.exe$\r\n"
+        L"!(^|\\\\)(RainbowSix|RainbowSix_Vulkan|RainbowSix_DX11|DayZ_x64|arma3|arma3_x64|ArkAscended|ShooterGame|"
+        L"destiny2|eldenring|nightreign|GTA5|GTA5_Enhanced|NewWorld|LostArk|BlackDesert64|Brawlhalla|7DaysToDie|aces)"
+        L"\\.exe$\r\n"
+        L"!(^|\\\\)(cs2|dota2|League of Legends|LeagueClient|Overwatch|Wow|cod|bf2042|bf6|GenshinImpact|YuanShen|"
+        L"StarRail|ZenlessZoneZero|NarakaBladepoint)\\.exe$\r\n"
+        AC_END L"\r\n";
+    static wchar_t text[PATTERN_TEXT];
+    BOOL want = is_checked(h_ah_ac);
+    wchar_t *from;
+    wchar_t *to;
+
+    GetWindowTextW(h_ah_patterns, text, PATTERN_TEXT);
+    from = wcsstr(text, AC_BEGIN);
+    if (want && !from) {
+        size_t len = wcslen(text);
+        if (len + wcslen(block) + 3 >= PATTERN_TEXT) {
+            ui_log(L"not enough room in the pattern box for the anti-cheat list");
+            return;
+        }
+        if (len && text[len - 1] != L'\n') wcscat(text, L"\r\n");
+        wcscat(text, block);
+    } else if (!want && from) {
+        to = wcsstr(from, AC_END);
+        to = to ? to + wcslen(AC_END) : from + wcslen(AC_BEGIN);
+        while (*to == L'\r' || *to == L'\n') to++;
+        memmove(from, to, (wcslen(to) + 1) * sizeof *from);
+    }
+    SetWindowTextW(h_ah_patterns, text);
+}
+
+static void scroll_stop(void)
+{
+    HWND h = scroll_target;
+
+    if (!h) return;
+    scroll_target = NULL;
+    KillTimer(hwnd_main, IDT_SCROLL);
+    if (GetCapture() == h) ReleaseCapture();
+    SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
+}
+
+static BOOL is_listbox(HWND h)
+{
+    wchar_t cls[16];
+    return GetClassNameW(h, cls, 16) && !lstrcmpiW(cls, L"ListBox");
+}
+
+static void update_scroll_label(void)
+{
+    wchar_t b[32];
+
+    _snwprintf(b, 31, L"Speed: %d%%", cfg_scroll_speed);
+    b[31] = 0;
+    SetWindowTextW(h_lbl_scroll, b);
+    InvalidateRect(h_lbl_scroll, NULL, TRUE);
+}
+
+static void scroll_tick(void)
+{
+    POINT pt;
+    BOOL list;
+    int unit;
+    int lines;
+    int chars;
+
+    if (!scroll_target) return;
+    if (GetCapture() != scroll_target || !IsWindowVisible(scroll_target) || GetForegroundWindow() != hwnd_main) {
+        scroll_stop();
+        return;
+    }
+    SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_SIZEALL));
+    GetCursorPos(&pt);
+    list = is_listbox(scroll_target);
+    scroll_rest_y += (pt.y - scroll_last.y) * cfg_scroll_speed;
+    scroll_rest_x += (pt.x - scroll_last.x) * cfg_scroll_speed;
+    scroll_last = pt;
+    unit = S(2) * 100;
+    lines = scroll_rest_y / unit;
+    scroll_rest_y %= unit;
+    chars = scroll_rest_x / unit;
+    scroll_rest_x %= unit;
+    if (list) {
+        int top = (int)SendMessageW(scroll_target, LB_GETTOPINDEX, 0, 0) + lines;
+        if (lines) SendMessageW(scroll_target, LB_SETTOPINDEX, (WPARAM)(top < 0 ? 0 : top), 0);
+    } else if (lines || chars) {
+        SendMessageW(scroll_target, EM_LINESCROLL, (WPARAM)chars, lines);
+    }
+}
+
+static BOOL scroll_message(const MSG *msg)
+{
+    wchar_t cls[16];
+
+    if (scroll_target) {
+        switch (msg->message) {
+        case WM_LBUTTONDOWN:
+        case WM_RBUTTONDOWN:
+        case WM_MBUTTONDOWN:
+        case WM_NCLBUTTONDOWN:
+        case WM_MOUSEWHEEL:
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            scroll_stop();
+            return TRUE;
+        case WM_MBUTTONUP:
+            scroll_stop();
+            return TRUE;
+        default:
+            return FALSE;
+        }
+    }
+    if (!cfg_mscroll || msg->message != WM_MBUTTONDOWN || !GetClassNameW(msg->hwnd, cls, 16)) return FALSE;
+    if (lstrcmpiW(cls, L"ListBox") &&
+        (lstrcmpiW(cls, L"Edit") || !(GetWindowLongW(msg->hwnd, GWL_STYLE) & ES_MULTILINE))) return FALSE;
+    scroll_target = msg->hwnd;
+    scroll_rest_x = 0;
+    scroll_rest_y = 0;
+    GetCursorPos(&scroll_last);
+    SetCapture(scroll_target);
+    SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_SIZEALL));
+    SetTimer(hwnd_main, IDT_SCROLL, 15, NULL);
+    return TRUE;
+}
+
 static void load_controls_from_config(void)
 {
     wchar_t info[1200];
@@ -2090,6 +2567,28 @@ static void load_controls_from_config(void)
     set_checked(h_ah_fullpath, cfg_ah_fullpath);
     set_checked(h_ah_icase, cfg_ah_icase);
     SetWindowTextW(h_ah_patterns, cfg_patterns);
+    sync_ship_check();
+    if (h_tip) {
+        TOOLINFOW ac;
+        memset(&ac, 0, sizeof ac);
+        ac.cbSize = sizeof ac;
+        ac.uFlags = TTF_SUBCLASS | TTF_IDISHWND;
+        ac.hwnd = hwnd_main;
+        ac.uId = (UINT_PTR)h_ah_ac;
+        ac.lpszText = L"Adds a rule to ignore a pre-determined list of games. Note: This DOES NOT add new anti-cheat games, so add them manually.";
+        SendMessageW(h_tip, TTM_SETMAXTIPWIDTH, 0, S(360));
+        SendMessageW(h_tip, TTM_ADDTOOLW, 0, (LPARAM)&ac);
+    }
+    if (h_tip) {
+        TOOLINFOW ti;
+        memset(&ti, 0, sizeof ti);
+        ti.cbSize = sizeof ti;
+        ti.uFlags = TTF_SUBCLASS | TTF_IDISHWND;
+        ti.hwnd = hwnd_main;
+        ti.uId = (UINT_PTR)h_ah_ship;
+        ti.lpszText = L"Auto-hooks games whose process name contains *-Win64-Shipping.exe";
+        SendMessageW(h_tip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+    }
     _snwprintf(b, 15, L"%d", cfg_ah_delay);
     b[15] = 0;
     SetWindowTextW(h_ah_delay, b);
@@ -2098,25 +2597,71 @@ static void load_controls_from_config(void)
     memcpy(hk_edit, hk, sizeof hk_edit);
     set_double_text(h_hk_step_down, speed_step_down);
     set_double_text(h_hk_step_up, speed_step_up);
-    set_double_text(h_hk_default, speed_default);
     set_double_text(h_hk_preset, speed_preset);
-    set_checked(h_hk_jump, cfg_jump_preset);
     update_jump_label();
     set_checked(h_st_autostart, autostart_enabled());
     set_checked(h_st_trayclose, cfg_close_tray);
     set_checked(h_st_notify, cfg_notify);
+    set_checked(h_st_075, cfg_075);
+    set_checked(h_st_pad2, cfg_pad2);
+    set_checked(h_st_mscroll, cfg_mscroll);
+    SendMessageW(h_scroll_speed, TBM_SETPOS, TRUE, cfg_scroll_speed);
+    update_scroll_label();
+    sync_pad2_column();
+    sync_075_button();
     _snwprintf(info, 1199,
-               L"Settings file: %ls\r\nInjected library: %ls\r\n\r\nThis build controls %ls processes only. "
-               L"Start the other build as well if you play both kinds of games.",
+               L"Settings file: %ls\r\nInjected library: %ls\r\n\r\nThis build controls %ls processes only.",
                g_ini_path, g_dll_path, ARCH_LABEL);
     info[1199] = 0;
     SetWindowTextW(h_lbl_st_info, info);
+}
+
+static void auto_refresh(void)
+{
+    static DWORD last_tick;
+    static DWORD last_sig;
+    HANDLE snap;
+    PROCESSENTRY32W pe;
+    DWORD sig = 2166136261u;
+    DWORD pid = 0;
+    wchar_t name[NAME_LEN];
+    BOOL had;
+    LRESULT top;
+    int i;
+    int count;
+
+    if (target_count || current_page != PAGE_MAIN || !IsWindowVisible(hwnd_main)) return;
+    if (GetTickCount() - last_tick < AUTO_REFRESH_MS) return;
+    last_tick = GetTickCount();
+    snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    pe.dwSize = sizeof pe;
+    if (Process32FirstW(snap, &pe)) {
+        do sig = (sig ^ pe.th32ProcessID) * 16777619u;
+        while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    if (sig == last_sig) return;
+    last_sig = sig;
+    had = selected_process(&pid, name);
+    top = SendMessageW(h_list, LB_GETTOPINDEX, 0, 0);
+    refresh_procs();
+    count = (int)SendMessageW(h_list, LB_GETCOUNT, 0, 0);
+    for (i = 0; had && i < count; i++) {
+        LRESULT data = SendMessageW(h_list, LB_GETITEMDATA, (WPARAM)i, 0);
+        if (data >= 0 && data < proc_count && procs[data].pid == pid) {
+            SendMessageW(h_list, LB_SETCURSEL, (WPARAM)i, 0);
+            break;
+        }
+    }
+    SendMessageW(h_list, LB_SETTOPINDEX, (WPARAM)top, 0);
 }
 
 static void handle_poll(void)
 {
     int i;
     poll_log();
+    auto_refresh();
     for (i = target_count - 1; i >= 0; i--) {
         if (WaitForSingleObject(targets[i].proc, 0) == WAIT_OBJECT_0) {
             ui_log(L"%ls exited", targets[i].name);
@@ -2199,6 +2744,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (cfg_ah_enabled) SetTimer(hwnd, IDT_AUTOHOOK, AUTOHOOK_MS, NULL);
         SetTimer(hwnd, IDT_POLL, POLL_MS, NULL);
         hotkeys_sync();
+        pad_init();
         return 0;
     case WM_SIZE:
         if (wp != SIZE_MINIMIZED) layout(LOWORD(lp), HIWORD(lp));
@@ -2206,6 +2752,13 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ERASEBKGND:
         draw_background((HDC)wp, hwnd);
         return 1;
+    case WM_HSCROLL:
+        if ((HWND)lp == h_scroll_speed) {
+            cfg_scroll_speed = (int)SendMessageW(h_scroll_speed, TBM_GETPOS, 0, 0);
+            update_scroll_label();
+            if (LOWORD(wp) == TB_ENDTRACK) save_config();
+        }
+        return 0;
     case WM_DRAWITEM:
         draw_item((const DRAWITEMSTRUCT *)lp);
         return TRUE;
@@ -2250,6 +2803,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_TIMER:
         if (wp == IDT_POLL) handle_poll();
+        else if (wp == IDT_PAD) pad_poll();
+        else if (wp == IDT_SCROLL) scroll_tick();
         else if (wp == IDT_AUTOHOOK && cfg_ah_enabled) autohook_scan();
         return 0;
     case WM_APP_HOTKEY:
@@ -2270,10 +2825,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         int id = LOWORD(wp);
         int code = HIWORD(wp);
 
-        if (id >= IDC_HK_CTRL0 && id < IDC_HK_CTRL0 + HK_COUNT) {
+        if (id >= IDC_HK_CTRL0 && id < IDC_HK_CTRL0 + HK_CELLS) {
             if (code == BN_CLICKED) {
                 int old = g_capture;
                 g_capture = id - IDC_HK_CTRL0;
+                pad_captured = 0;
                 if (old >= 0 && old != g_capture) InvalidateRect(h_hk_ctrl[old], NULL, FALSE);
                 SetFocus(h_hk_ctrl[g_capture]);
                 InvalidateRect(h_hk_ctrl[g_capture], NULL, FALSE);
@@ -2307,11 +2863,21 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         } else if (id == IDC_CLR_SPEED) {
             SetWindowTextW(h_speed, L"1");
             do_apply_main();
-        } else if (id == IDC_JUMP) do_hotkey_action(cfg_jump_preset ? HK_PRESET : HK_RESET);
+        } else if (id == IDC_JUMP) do_hotkey_action(HK_PRESET);
         else if (id >= IDC_PRESET0 && id < IDC_PRESET0 + PRESET_COUNT) {
             SetWindowTextW(h_speed, preset_text[id - IDC_PRESET0]);
             do_apply_main();
-        } else if (id == IDC_AH_APPLY || id == IDC_AH_ENABLE) apply_autohook_settings();
+        } else if (id == IDC_AH_SHIP) {
+            toggle_ship_regex();
+            apply_autohook_settings();
+        } else if (id == IDC_AH_AC) {
+            toggle_ac_list();
+            apply_autohook_settings();
+            sync_ship_check();
+        } else if (id == IDC_AH_APPLY || id == IDC_AH_ENABLE) {
+            apply_autohook_settings();
+            sync_ship_check();
+        }
         else if (id == IDC_HK_APPLY || id == IDC_HK_ENABLE || id == IDC_HK_FG || id == IDC_HK_JUMP) apply_hotkey_settings();
         else if (id == IDC_ST_AUTOSTART) {
             BOOL on = is_checked(h_st_autostart);
@@ -2323,13 +2889,33 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         } else if (id == IDC_ST_TRAYCLOSE) {
             cfg_close_tray = is_checked(h_st_trayclose);
             save_config();
+        } else if (id == IDC_P075) {
+            SetWindowTextW(h_speed, L"0.75");
+            do_apply_main();
+        } else if (id == IDC_ST_MSCROLL) {
+            cfg_mscroll = is_checked(h_st_mscroll);
+            save_config();
+        } else if (id == IDC_ST_PAD2) {
+            RECT rc;
+            cfg_pad2 = is_checked(h_st_pad2);
+            GetClientRect(hwnd, &rc);
+            layout(rc.right, rc.bottom);
+            sync_pad2_column();
+            save_config();
+        } else if (id == IDC_ST_075) {
+            RECT rc;
+            cfg_075 = is_checked(h_st_075);
+            GetClientRect(hwnd, &rc);
+            layout(rc.right, rc.bottom);
+            sync_075_button();
+            save_config();
         } else if (id == IDC_ST_NOTIFY) {
             cfg_notify = is_checked(h_st_notify);
             save_config();
         } else if (id == IDC_CLEAR) SetWindowTextW(h_log, L"");
         else if (id == M_SHOW) show_main_window();
         else if (id == M_TOGGLE) do_hotkey_action(HK_TOGGLE);
-        else if (id == M_RESET) do_hotkey_action(HK_RESET);
+        else if (id == M_RESET) do_hotkey_action(HK_PRESET);
         else if (id == M_AUTOHOOK) {
             set_checked(h_ah_enable, !cfg_ah_enabled);
             apply_autohook_settings();
@@ -2346,6 +2932,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         KillTimer(hwnd, IDT_POLL);
         KillTimer(hwnd, IDT_AUTOHOOK);
+        KillTimer(hwnd, IDT_PAD);
         detach_all();
         hotkeys_stop();
         free_patterns();
@@ -2452,6 +3039,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
             do_apply_main();
             continue;
         }
+        if (scroll_message(&msg)) continue;
         if (msg.message == WM_CHAR && msg.wParam == 127 && delete_previous_word(msg.hwnd)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
